@@ -20,8 +20,12 @@ import {
   getProjects,
   getDiff,
   absoluteUrl,
+  newMessageId,
   type BuildEvent,
   type ChatMessage,
+  type ChatHistoryEntry,
+  type ChatMode,
+  type MessageSource,
   type ProjectInfo,
 } from "@/lib/api";
 import BackgroundAura from "@/components/BackgroundAura";
@@ -42,12 +46,14 @@ const IDLE_STATUS: Record<AgentId, AgentStatus> = {
   coder: "idle",
   reviewer: "idle",
   git: "idle",
+  advisor: "idle",
 };
 
 export default function Page() {
   const [phase, setPhase] = useState<Phase>("idle");
   const [project, setProject] = useState<string>();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [chatMode, setChatMode] = useState<ChatMode>("code");
   const [files, setFiles] = useState<string[]>([]);
   const [previewBase, setPreviewBase] = useState<string>();
   const [previewVersion, setPreviewVersion] = useState(0);
@@ -64,6 +70,18 @@ export default function Page() {
   const [hasApiKey, setHasApiKey] = useState(true);
 
   const abortRef = useRef<AbortController | null>(null);
+  const logAgentInChatRef = useRef(true);
+  const responseSourceRef = useRef<MessageSource>("build");
+  const lastUserQuestionRef = useRef("");
+
+  const pushAgentActivity = (agent: AgentId, content: string) => {
+    if (!logAgentInChatRef.current || !content.trim()) return;
+    setMessages((m) => {
+      const last = m[m.length - 1];
+      if (last?.role === "agent" && last.agent === agent && last.content === content) return m;
+      return [...m, { id: newMessageId(), role: "agent", content, agent }];
+    });
+  };
 
   useEffect(() => {
     checkHealth().then((h) => {
@@ -84,7 +102,11 @@ export default function Page() {
       const cancelled = (e.message || "").toLowerCase().includes("cancel");
       setMessages((m) => [
         ...m,
-        { role: "assistant", content: cancelled ? "Stopped." : `⚠️ ${e.message}` },
+        {
+          id: newMessageId(),
+          role: "assistant",
+          content: cancelled ? "Stopped." : `Error: ${e.message}`,
+        },
       ]);
       setActiveAgent(null);
       setStatusMap(IDLE_STATUS);
@@ -101,12 +123,26 @@ export default function Page() {
         return next;
       });
       setActiveAgent(null);
+      setSystemLine("");
       if (e.files) setFiles(e.files);
       if (e.project_name) setProject(e.project_name);
       if (e.preview_url) setPreviewBase(absoluteUrl(e.preview_url));
       if (typeof e.diff === "string") setDiff(e.diff);
       setPreviewVersion((v) => v + 1);
-      if (e.output) setMessages((m) => [...m, { role: "assistant", content: e.output! }]);
+      if (e.output) {
+        const source = responseSourceRef.current;
+        setMessages((m) => [
+          ...m,
+          {
+            id: newMessageId(),
+            role: "assistant",
+            content: e.output!,
+            source,
+            agent: source === "ask" ? "advisor" : undefined,
+            askQuestion: source === "ask" ? lastUserQuestionRef.current : undefined,
+          },
+        ]);
+      }
       setPhase("ready");
       setTab("preview");
       refreshProjects();
@@ -115,6 +151,10 @@ export default function Page() {
 
     if (e.type === "file" && e.file) {
       setFiles((prev) => (prev.includes(e.file!) ? prev : [...prev, e.file!]));
+      if (logAgentInChatRef.current && isAgentId(e.agent)) {
+        pushAgentActivity(e.agent, e.message || `Updated ${e.file}`);
+      }
+      return;
     }
 
     const agent = e.agent;
@@ -125,6 +165,10 @@ export default function Page() {
         return agent;
       });
       setStatusMap((m) => ({ ...m, [agent]: "active" }));
+      if (msg) {
+        setSystemLine(msg);
+        pushAgentActivity(agent, msg);
+      }
     } else if (msg) {
       setSystemLine(msg);
     }
@@ -132,7 +176,10 @@ export default function Page() {
 
   // --- Actions -----------------------------------------------------------
   const startBuild = async (prompt: string) => {
-    setMessages([{ role: "user", content: prompt }]);
+    logAgentInChatRef.current = true;
+    responseSourceRef.current = "build";
+    lastUserQuestionRef.current = prompt;
+    setMessages([{ id: newMessageId(), role: "user", content: prompt }]);
     setFiles([]);
     setDiff("");
     setProject(undefined);
@@ -149,15 +196,24 @@ export default function Page() {
       setPhase((p) => (p === "running" ? "ready" : p));
     } catch (err) {
       if (controller.signal.aborted) return;
-      setMessages((m) => [...m, { role: "assistant", content: `⚠️ ${errText(err)}` }]);
+      setMessages((m) => [...m, { id: newMessageId(), role: "assistant", content: `Error: ${errText(err)}` }]);
       setPhase("error");
     }
   };
 
-  const sendChat = async (text: string) => {
+  const sendChat = async (text: string, modeOverride?: ChatMode) => {
     if (!project) return;
-    const history = messages.slice();
-    setMessages((m) => [...m, { role: "user", content: text }]);
+    const mode = modeOverride ?? chatMode;
+    logAgentInChatRef.current = true;
+    responseSourceRef.current = mode;
+    lastUserQuestionRef.current = text;
+
+    const history: ChatHistoryEntry[] = messages
+      .filter((m): m is ChatMessage & { role: "user" | "assistant" } =>
+        m.role === "user" || m.role === "assistant",
+      )
+      .map(({ role, content }) => ({ role, content }));
+    setMessages((m) => [...m, { id: newMessageId(), role: "user", content: text }]);
     setStatusMap(IDLE_STATUS);
     setActiveAgent(null);
     setSystemLine("");
@@ -167,15 +223,25 @@ export default function Page() {
     abortRef.current = controller;
     try {
       await runChat(
-        { project_name: project, message: text, history },
+        { project_name: project, message: text, history, mode },
         { onEvent: handleEvent, signal: controller.signal },
       );
       setPhase((p) => (p === "running" ? "ready" : p));
     } catch (err) {
       if (controller.signal.aborted) return;
-      setMessages((m) => [...m, { role: "assistant", content: `⚠️ ${errText(err)}` }]);
+      setMessages((m) => [...m, { id: newMessageId(), role: "assistant", content: `Error: ${errText(err)}` }]);
       setPhase("ready");
     }
+  };
+
+  const applyAsChange = (question: string, answer: string) => {
+    if (!project || busy) return;
+    setChatMode("code");
+    const prompt =
+      `Implement this change in the codebase.\n\n` +
+      `Original question: ${question}\n\n` +
+      `Suggested approach:\n${answer}`;
+    void sendChat(prompt, "code");
   };
 
   const stop = () => {
@@ -183,7 +249,7 @@ export default function Page() {
     abortRef.current = null;
     setActiveAgent(null);
     setStatusMap(IDLE_STATUS);
-    setMessages((m) => [...m, { role: "assistant", content: "Stopped." }]);
+    setMessages((m) => [...m, { id: newMessageId(), role: "assistant", content: "Stopped." }]);
     setPhase(project ? "ready" : "idle");
   };
 
@@ -194,7 +260,13 @@ export default function Page() {
     setFiles(p.files);
     setPreviewBase(absoluteUrl(p.preview_url));
     setPreviewVersion((v) => v + 1);
-    setMessages([{ role: "assistant", content: `Opened **${p.name}**. What would you like to change?` }]);
+    setMessages([
+      {
+        id: newMessageId(),
+        role: "assistant",
+        content: `Opened ${p.name}. What would you like to change?`,
+      },
+    ]);
     setStatusMap(IDLE_STATUS);
     setActiveAgent(null);
     setPhase("ready");
@@ -276,7 +348,7 @@ export default function Page() {
                     <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
                     <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-400" />
                   </span>
-                  A crew of 5 agents, online
+                  A crew of 7 agents, online
                 </div>
                 <h1 className="text-balance text-4xl font-semibold leading-[1.05] tracking-tightest text-gradient sm:text-6xl">
                   Describe it.
@@ -284,8 +356,8 @@ export default function Page() {
                   Then shape it by chatting.
                 </h1>
                 <p className="mx-auto mt-5 max-w-xl text-pretty text-base leading-relaxed text-white/45 sm:text-lg">
-                  Graze Code plans, codes, reviews and ships your website — then
-                  keeps iterating with you in conversation.
+                  Graze Code plans, writes the copy, codes, reviews and ships
+                  your website — then keeps iterating with you in conversation.
                 </p>
               </div>
               <div className="w-full max-w-3xl">
@@ -312,6 +384,9 @@ export default function Page() {
                   onSend={sendChat}
                   onStop={stop}
                   isBusy={busy}
+                  mode={chatMode}
+                  onModeChange={setChatMode}
+                  onApplyChange={applyAsChange}
                   statusLine={systemLine}
                 />
               </div>

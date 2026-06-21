@@ -1,16 +1,17 @@
 // Thin client for the Graze Code FastAPI backend (server.py).
 // Streams live agent events over Server-Sent Events (SSE).
 
+import type { AgentId } from "./agents";
+
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://localhost:8000";
 
 export interface BuildEvent {
   type: "status" | "file" | "done" | "error";
-  agent: string; // supervisor | architect | coder | reviewer | git | system
+  agent: string;
   message?: string;
   file?: string;
   time?: string;
-  // Present on the final "done" event:
   output?: string;
   project_name?: string;
   files?: string[];
@@ -24,9 +25,25 @@ export interface ProjectInfo {
   preview_url: string;
 }
 
-export interface ChatMessage {
+export type MessageSource = "build" | "code" | "ask";
+
+export interface ChatHistoryEntry {
   role: "user" | "assistant";
   content: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant" | "agent";
+  content: string;
+  agent?: AgentId;
+  source?: MessageSource;
+  /** Paired user question for Ask answers (enables "Apply as change"). */
+  askQuestion?: string;
+}
+
+export function newMessageId(): string {
+  return `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 /** Absolute URL for a backend-relative path (e.g. a preview_url). */
@@ -97,9 +114,11 @@ export function runBuild(
   return streamSSE("/api/build", { prompt }, opts);
 }
 
+export type ChatMode = "code" | "ask";
+
 /** Iterate on an existing project with a chat message (live events via SSE). */
 export function runChat(
-  args: { project_name: string; message: string; history: ChatMessage[] },
+  args: { project_name: string; message: string; history: ChatHistoryEntry[]; mode: ChatMode },
   opts: { onEvent: (e: BuildEvent) => void; signal?: AbortSignal },
 ): Promise<void> {
   return streamSSE("/api/chat", args, opts);

@@ -5,11 +5,19 @@ import {
   ClipboardList,
   PenLine,
   ScanLine,
+  GraduationCap,
   type LucideIcon,
 } from "lucide-react";
 
 // Canonical ids — these MUST match the backend (core.py) agent ids.
-export type AgentId = "supervisor" | "brand" | "architect" | "coder" | "reviewer" | "git";
+export type AgentId =
+  | "supervisor"
+  | "brand"
+  | "architect"
+  | "coder"
+  | "reviewer"
+  | "git"
+  | "advisor";
 export type AgentStatus = "idle" | "active" | "done";
 
 export interface AgentDef {
@@ -83,6 +91,16 @@ export const AGENTS: AgentDef[] = [
     hex: "#a855f7",
     rgb: "168, 85, 247",
     idleHint: "Ready to commit the work…",
+  },
+  {
+    id: "advisor",
+    name: "Advisor",
+    title: "Ask & explain",
+    icon: GraduationCap,
+    accent: "advisor",
+    hex: "#6366f1",
+    rgb: "99, 102, 241",
+    idleHint: "Ready to answer your questions…",
   },
 ];
 

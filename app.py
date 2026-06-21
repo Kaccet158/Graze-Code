@@ -66,7 +66,7 @@ def render_sidebar(history: list[Event]) -> None:
 
     for agent_id, model in AGENT_ROSTER:
         name, title = AGENT_DISPLAY[agent_id]
-        icon = "🟢" if agent_id == active_agent else "⚪"
+        icon = "[*]" if agent_id == active_agent else "[ ]"
         st.sidebar.markdown(f"**{icon} {name}** — _{title}_")
         st.sidebar.caption(last_by_agent.get(agent_id, "idle"))
         st.sidebar.caption(f"`{model.replace('openrouter/', '')}`")
@@ -95,18 +95,18 @@ def _render_previous_projects() -> None:
     with st.sidebar.expander(f"Saved projects ({len(projects)})", expanded=False):
         for p in projects:
             n_files = sum(1 for f in p.rglob("*") if f.is_file())
-            st.write(f"📁 **{p.name}** — {n_files} files")
+            st.write(f"**{p.name}** — {n_files} files")
 
 
 def main() -> None:
-    st.set_page_config(page_title="Graze Code", page_icon="🛠️", layout="wide")
+    st.set_page_config(page_title="Graze Code", layout="wide")
 
     if "history" not in st.session_state:
         st.session_state.history = []
     if "result" not in st.session_state:
         st.session_state.result = None
 
-    st.title("🛠️ Graze Code — Multi-Agent Website Builder")
+    st.title("Graze Code — Multi-Agent Website Builder")
     st.markdown(
         "Describe the website you want. A crew of AI agents will **plan**, "
         "**code**, and **commit** it for you — each build in its own folder."
@@ -127,7 +127,7 @@ def main() -> None:
     )
 
     start = st.button(
-        "🚀 Start Agent Workflow",
+        "Start Agent Workflow",
         type="primary",
         use_container_width=True,
         disabled=not core.has_api_key(),
@@ -177,7 +177,7 @@ def main() -> None:
             st.success("Workflow complete!")
             project_dir = Path(result.get("project_dir", str(WORKSPACE_DIR)))
             if result.get("project_name"):
-                st.caption(f"📁 Saved in its own folder: `{project_dir.name}`")
+                st.caption(f"Saved in its own folder: `{project_dir.name}`")
 
             st.subheader("Final report")
             st.markdown(result["output"])

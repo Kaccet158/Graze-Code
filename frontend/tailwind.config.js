@@ -23,6 +23,7 @@ module.exports = {
         coder: "#10b981", // emerald
         reviewer: "#f59e0b", // amber
         git: "#a855f7", // violet
+        advisor: "#6366f1", // indigo
       },
       fontFamily: {
         sans: ["var(--font-inter)", "ui-sans-serif", "system-ui", "sans-serif"],

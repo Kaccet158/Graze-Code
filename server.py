@@ -77,6 +77,7 @@ class ChatRequest(BaseModel):
     project_name: str
     message: str
     history: list[ChatMessage] = []
+    mode: str = "code"  # "code" edits & commits, "ask" answers read-only
 
 
 # ---------------------------------------------------------------------------
@@ -214,9 +215,12 @@ async def build(req: BuildRequest, request: Request) -> StreamingResponse:
 @app.post("/api/chat")
 async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
     history = [m.model_dump() for m in req.history]
+    mode = "ask" if req.mode == "ask" else "code"
     return _stream_response(
         _run_stream(
             request,
-            lambda emit, cancel: run_chat(req.project_name, req.message, history, emit, cancel),
+            lambda emit, cancel: run_chat(
+                req.project_name, req.message, history, emit, cancel, mode
+            ),
         )
     )

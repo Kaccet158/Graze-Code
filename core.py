@@ -53,7 +53,9 @@ MODELS = {
     "coder": "openrouter/deepseek/deepseek-v4-flash",
     "reviewer": "openrouter/xiaomi/mimo-v2.5-pro",
     "git_master": "openrouter/meta-llama/llama-3.3-70b-instruct",
-    # Fast/cheap model for quick conversational iterations on an existing site.
+    # Read-only Q&A on an existing project (Ask mode).
+    "advisor": "openrouter/meta-llama/llama-3.3-70b-instruct",
+    # Fast model for iterative code edits in chat (Code mode).
     "chat": "openrouter/deepseek/deepseek-v4-flash",
 }
 
@@ -73,7 +75,7 @@ class BuildCancelled(Exception):
 
 class Event(TypedDict, total=False):
     type: str  # "status" | "file" | "done" | "error"
-    agent: str  # canonical id: supervisor | brand | architect | coder | reviewer | git | system
+    agent: str  # canonical id: supervisor | brand | architect | coder | reviewer | git | advisor | system
     message: str
     file: str
     time: str
@@ -89,6 +91,9 @@ _project_dir: contextvars.ContextVar[Optional[Path]] = contextvars.ContextVar(
 )
 _cancel: contextvars.ContextVar[Optional["threading.Event"]] = contextvars.ContextVar(
     "graze_cancel", default=None
+)
+_tool_emit_as: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "graze_tool_emit_as", default="coder"
 )
 
 
@@ -253,7 +258,7 @@ def read_file_tool(filename: str) -> str:
         path = _safe_path(filename)
         if not path.exists():
             return f"ERROR: '{filename}' does not exist."
-        emit("coder", f"Read {filename}")
+        emit(_tool_emit_as.get(), f"Read {filename}")
         return path.read_text(encoding="utf-8")
     except Exception as exc:  # noqa: BLE001
         return f"ERROR reading '{filename}': {exc}"
@@ -478,6 +483,7 @@ _ROLE_TO_ID = {
     "coder": "coder",
     "reviewer": "reviewer",
     "git": "git",
+    "advisor": "advisor",
 }
 
 
@@ -489,6 +495,71 @@ def _role_to_id(role: str | None) -> str:
         if key in low:
             return value
     return "system"
+
+
+_AGENT_START: dict[str, str] = {
+    "supervisor": "Understanding your idea…",
+    "brand": "Shaping brand voice & copy…",
+    "architect": "Planning structure & layout…",
+    "coder": "Writing & editing code…",
+    "reviewer": "Reviewing quality & polish…",
+    "git": "Committing to git…",
+    "advisor": "Reviewing the project…",
+}
+
+_AGENT_DONE: dict[str, str] = {
+    "supervisor": "Brief & report ready.",
+    "brand": "Creative brief complete.",
+    "architect": "Structure planned.",
+    "coder": "Code changes applied.",
+    "reviewer": "QA review complete.",
+    "git": "Changes committed.",
+    "advisor": "Answer ready.",
+}
+
+_TOOL_LABELS: dict[str, str] = {
+    "read_file_tool": "Reading a file…",
+    "write_file_tool": "Writing a file…",
+    "edit_file_tool": "Editing a file…",
+    "git_status_tool": "Checking git status…",
+    "git_commit_tool": "Committing…",
+    "git_revert_tool": "Reverting changes…",
+}
+
+
+def _step_agent_id(step: Any) -> str:
+    agent = getattr(step, "agent", None)
+    role = getattr(agent, "role", None) if agent else None
+    return _role_to_id(role)
+
+
+def make_crew_callbacks() -> tuple[Any, Any]:
+    """Shared task/step callbacks — emit agent-attributed, human-readable status."""
+    seen: set[str] = set()
+
+    def task_callback(task_output: Any) -> None:
+        role = getattr(getattr(task_output, "agent", None), "role", None)
+        aid = _role_to_id(role)
+        emit(aid, _AGENT_DONE.get(aid, "Task complete."))
+
+    def step_callback(step: Any) -> None:
+        check_cancel()
+        aid = _step_agent_id(step)
+        if aid != "system" and aid not in seen:
+            seen.add(aid)
+            emit(aid, _AGENT_START.get(aid, "Working…"))
+
+        tool_name = getattr(step, "tool", None)
+        if tool_name:
+            label = _TOOL_LABELS.get(str(tool_name), f"Using {tool_name}…")
+            emit(aid if aid != "system" else "coder", label)
+            return
+
+        text = getattr(step, "thought", None) or getattr(step, "text", None)
+        if text and aid != "system":
+            emit(aid, str(text)[:120])
+
+    return task_callback, step_callback
 
 
 # ---------------------------------------------------------------------------
@@ -599,18 +670,7 @@ def build_crew(user_input: str, project_name: str) -> Crew:
         context=[task_brief, task_brand, task_plan, task_code, task_review, task_commit],
     )
 
-    def task_callback(task_output: Any) -> None:
-        role = getattr(getattr(task_output, "agent", None), "role", None)
-        emit(_role_to_id(role), "Finished its task.")
-
-    def step_callback(step: Any) -> None:
-        check_cancel()
-        text = getattr(step, "thought", None) or getattr(step, "text", None)
-        tool_name = getattr(step, "tool", None)
-        if tool_name:
-            emit("system", f"Using tool: {tool_name}")
-        elif text:
-            emit("system", str(text)[:140])
+    task_callback, step_callback = make_crew_callbacks()
 
     return Crew(
         agents=list(agents.values()),
@@ -656,22 +716,66 @@ def build_chat_crew(message: str, history: list[dict[str, str]], project: Path) 
         context=[task_edit],
     )
 
-    def task_callback(task_output: Any) -> None:
-        role = getattr(getattr(task_output, "agent", None), "role", None)
-        emit(_role_to_id(role), "Finished its task.")
-
-    def step_callback(step: Any) -> None:
-        check_cancel()
-        tool_name = getattr(step, "tool", None)
-        text = getattr(step, "thought", None) or getattr(step, "text", None)
-        if tool_name:
-            emit("system", f"Using tool: {tool_name}")
-        elif text:
-            emit("system", str(text)[:140])
+    task_callback, step_callback = make_crew_callbacks()
 
     return Crew(
         agents=list(agents.values()),
         tasks=[task_edit, task_commit],
+        process=Process.sequential,
+        verbose=True,
+        task_callback=task_callback,
+        step_callback=step_callback,
+    )
+
+
+def build_ask_crew(message: str, history: list[dict[str, str]], project: Path) -> Crew:
+    """A read-only Q&A crew: answers questions about the project, never edits."""
+    assistant = Agent(
+        role="Project Advisor",
+        goal="Answer the user's question about the existing project clearly.",
+        backstory=(
+            "A knowledgeable consultant who explains code, design and structure "
+            "in clear, professional language. Read-only: never modifies files, "
+            "only reads them to ground answers. Use Markdown for structure and "
+            "LaTeX ($...$ inline, $$...$$ block) for formulas when helpful. "
+            "Never use emojis."
+        ),
+        llm=make_llm(MODELS["advisor"]),
+        tools=[read_file_tool],
+        verbose=True,
+        allow_delegation=False,
+    )
+
+    files = list_project_files(project)
+    convo = "\n".join(
+        f"{m.get('role', 'user')}: {m.get('content', '')}" for m in history[-8:]
+    )
+
+    task_answer = Task(
+        description=(
+            f"The user is asking about the existing website in folder "
+            f"'{project.name}'. Existing files: {files}.\n\n"
+            f"Recent conversation:\n{convo}\n\n"
+            f"Question: \"{message}\"\n\n"
+            "Answer helpfully and concisely. Read any files you need with "
+            "read_file_tool to ground your answer. DO NOT modify, create or "
+            "delete any files — this is a read-only question.\n\n"
+            "Format: use Markdown (headings, lists, code blocks). Use LaTeX "
+            "for math when relevant ($...$ inline, $$...$$ block). "
+            "Do not use emojis."
+        ),
+        expected_output=(
+            "A clear, professional answer in Markdown (with LaTeX if needed). "
+            "No emojis."
+        ),
+        agent=assistant,
+    )
+
+    task_callback, step_callback = make_crew_callbacks()
+
+    return Crew(
+        agents=[assistant],
+        tasks=[task_answer],
         process=Process.sequential,
         verbose=True,
         task_callback=task_callback,
@@ -726,13 +830,31 @@ def run_chat(
     history: list[dict[str, str]] | None = None,
     emitter: Emitter | None = None,
     cancel: "threading.Event | None" = None,
+    mode: str = "code",
 ) -> BuildResult:
-    """Iterate on an EXISTING project: reuse its folder, apply one change, commit."""
+    """Work on an EXISTING project. mode="code" edits & commits; mode="ask"
+    answers a question read-only (no file changes, no commit)."""
     token_e = _emitter.set(emitter)
     token_c = _cancel.set(cancel)
     try:
         project = resolve_project(project_name)
         _project_dir.set(project)
+
+        if mode == "ask":
+            emit("advisor", "Reading the project to answer your question…")
+            token_tool = _tool_emit_as.set("advisor")
+            try:
+                crew = build_ask_crew(message, history or [], project)
+                output = crew.kickoff()
+            finally:
+                _tool_emit_as.reset(token_tool)
+            return {
+                "output": str(output),
+                "project_name": project.name,
+                "project_dir": str(project),
+                "files": list_project_files(project),
+            }
+
         emit("coder", "Reading the project and applying your change…")
         crew = build_chat_crew(message, history or [], project)
         output = crew.kickoff()
@@ -744,7 +866,7 @@ def run_chat(
             "diff": last_commit_diff(project.name),
         }
     except BuildCancelled:
-        emit("system", "Edit cancelled by user.")
+        emit("system", "Cancelled by user.")
         return {"cancelled": True, "project_name": project_name}
     finally:
         _cancel.reset(token_c)
