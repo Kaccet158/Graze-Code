@@ -1,0 +1,14 @@
+# Keep the build context small and never bake secrets into the image.
+.env
+.venv/
+venv/
+__pycache__/
+*.pyc
+.git/
+workspace_project/
+README.md
+
+# The Next.js UI is not part of the Streamlit image (467MB of node_modules!).
+frontend/
+**/node_modules/
+**/.next/

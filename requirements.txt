@@ -1,0 +1,9 @@
+# Multi-Agent Website Builder - dependencies
+# Tested with Python 3.10 - 3.12 (recommended). See README for sandbox setup.
+
+streamlit>=1.40.0          # Sleek, interactive web UI (optional Streamlit front-end)
+crewai>=0.95.0             # Multi-agent orchestration (bundles crewai.tools + litellm)
+GitPython>=3.1.43          # Git repository operations
+python-dotenv>=1.0.1       # Loads OPENROUTER_API_KEY from the .env file
+fastapi>=0.110.0           # API backend that powers the Next.js UI
+uvicorn[standard]>=0.29.0  # ASGI server for the FastAPI backend

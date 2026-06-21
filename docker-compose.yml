@@ -1,0 +1,31 @@
+# Integrated stack: FastAPI backend + Next.js frontend.
+# Works with `docker compose up --build` or `podman-compose up --build`.
+# (If you don't have a compose plugin, just use ./run.sh instead.)
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    image: graze-backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      - WORKSPACE_DIR=/app/workspace_project
+      - FRONTEND_ORIGIN=http://localhost:3000
+    volumes:
+      - ./workspace_project:/app/workspace_project:z
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8000
+    image: graze-frontend
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    restart: unless-stopped

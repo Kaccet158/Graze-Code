@@ -1,0 +1,13 @@
+# Secrets
+.env
+
+# Virtual environment / sandbox
+.venv/
+venv/
+
+# Python caches
+__pycache__/
+*.pyc
+
+# Agent output (uncomment to keep generated sites out of THIS repo)
+# workspace_project/
