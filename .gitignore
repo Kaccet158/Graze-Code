@@ -11,3 +11,6 @@ __pycache__/
 
 # Agent output (uncomment to keep generated sites out of THIS repo)
 # workspace_project/
+
+# Project files
+workspace_project/

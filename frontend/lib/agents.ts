@@ -3,12 +3,13 @@ import {
   Code2,
   GitBranch,
   ClipboardList,
+  PenLine,
   ScanLine,
   type LucideIcon,
 } from "lucide-react";
 
 // Canonical ids — these MUST match the backend (core.py) agent ids.
-export type AgentId = "supervisor" | "architect" | "coder" | "reviewer" | "git";
+export type AgentId = "supervisor" | "brand" | "architect" | "coder" | "reviewer" | "git";
 export type AgentStatus = "idle" | "active" | "done";
 
 export interface AgentDef {
@@ -32,6 +33,16 @@ export const AGENTS: AgentDef[] = [
     hex: "#06b6d4",
     rgb: "6, 182, 212",
     idleHint: "Waiting to understand your idea…",
+  },
+  {
+    id: "brand",
+    name: "Brand",
+    title: "Copy & creative brief",
+    icon: PenLine,
+    accent: "brand",
+    hex: "#ec4899",
+    rgb: "236, 72, 153",
+    idleHint: "Ready to shape the voice and story…",
   },
   {
     id: "architect",

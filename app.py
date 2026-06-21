@@ -27,6 +27,7 @@ from core import Event, WORKSPACE_DIR, MODELS, build_and_run, ensure_workspace
 # Canonical agent id -> (display name, role label).
 AGENT_DISPLAY = {
     "supervisor": ("Supervisor", "Project Manager"),
+    "brand": ("Brand", "Copywriter"),
     "architect": ("Architect", "Tech Lead"),
     "coder": ("Coder", "Frontend Developer"),
     "reviewer": ("Reviewer", "QA Engineer"),
@@ -36,6 +37,7 @@ AGENT_DISPLAY = {
 
 AGENT_ROSTER = [
     ("supervisor", MODELS["supervisor"]),
+    ("brand", MODELS["brand"]),
     ("architect", MODELS["architect"]),
     ("coder", MODELS["coder"]),
     ("reviewer", MODELS["reviewer"]),

@@ -18,6 +18,7 @@ module.exports = {
         },
         // Per-agent accent colors.
         supervisor: "#06b6d4", // cyan
+        brand: "#ec4899", // pink
         architect: "#3b82f6", // blue
         coder: "#10b981", // emerald
         reviewer: "#f59e0b", // amber

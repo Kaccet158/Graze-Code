@@ -48,6 +48,7 @@ WORKSPACE_DIR = Path(os.getenv("WORKSPACE_DIR", "./workspace_project")).resolve(
 # Paid models only - ":free" tiers are intentionally avoided (unreliable).
 MODELS = {
     "supervisor": "openrouter/deepseek/deepseek-v4-pro",
+    "brand": "openrouter/google/gemini-2.5-pro",
     "architect": "openrouter/xiaomi/mimo-v2.5-pro",
     "coder": "openrouter/deepseek/deepseek-v4-flash",
     "reviewer": "openrouter/xiaomi/mimo-v2.5-pro",
@@ -72,7 +73,7 @@ class BuildCancelled(Exception):
 
 class Event(TypedDict, total=False):
     type: str  # "status" | "file" | "done" | "error"
-    agent: str  # canonical id: supervisor | architect | coder | git | system
+    agent: str  # canonical id: supervisor | brand | architect | coder | reviewer | git | system
     message: str
     file: str
     time: str
@@ -358,6 +359,24 @@ def build_agents() -> dict[str, Agent]:
         allow_delegation=False,
     )
 
+    brand = Agent(
+        role="Brand Strategist / Copywriter",
+        goal=(
+            "Turn sparse user prompts into a human, coherent creative brief "
+            "with real copy, tone of voice, section messaging and CTA language."
+        ),
+        backstory=(
+            "A human-centered brand strategist and senior copywriter who can "
+            "infer tasteful defaults when the user gives only a rough idea. "
+            "They avoid generic phrases like 'Welcome to our website' and make "
+            "small projects feel like real brands with audience, voice, story "
+            "and useful microcopy."
+        ),
+        llm=make_llm(MODELS["brand"]),
+        verbose=True,
+        allow_delegation=False,
+    )
+
     architect = Agent(
         role="Architect / Tech Lead",
         goal="Decompose the goal into precise, file-level implementation steps.",
@@ -413,6 +432,7 @@ def build_agents() -> dict[str, Agent]:
 
     return {
         "supervisor": supervisor,
+        "brand": brand,
         "architect": architect,
         "coder": coder,
         "reviewer": reviewer,
@@ -452,6 +472,8 @@ def build_chat_agents() -> dict[str, Agent]:
 # Map a CrewAI agent role string to our canonical agent id.
 _ROLE_TO_ID = {
     "supervisor": "supervisor",
+    "brand": "brand",
+    "copywriter": "brand",
     "architect": "architect",
     "coder": "coder",
     "reviewer": "reviewer",
@@ -487,17 +509,39 @@ def build_crew(user_input: str, project_name: str) -> Crew:
         agent=agents["supervisor"],
     )
 
+    task_brand = Task(
+        description=(
+            "Based on the user's prompt and the Supervisor summary, create a "
+            "complete human-centered creative brief for the website. If the user "
+            "did not provide copy, invent tasteful, realistic, non-generic copy. "
+            "Include: project/brand name, target audience, tone of voice, visual "
+            "personality, hero headline, hero subheadline, primary CTA, secondary "
+            "CTA, 3-5 section ideas with actual copy, microcopy for buttons/cards/"
+            "footer, and assumptions you made. Avoid robotic phrases like "
+            "'Welcome to our website', 'Our solutions', or placeholder lorem "
+            "ipsum. Make it feel like a real brand."
+        ),
+        expected_output=(
+            "A structured creative brief with real website copy, tone, CTAs, "
+            "sections, microcopy and assumptions."
+        ),
+        agent=agents["brand"],
+        context=[task_brief],
+    )
+
     task_plan = Task(
         description=(
-            "Based on the summary, write a detailed, step-by-step instruction "
-            "manual for the frontend developer. Explicitly list every file to "
-            "create (e.g. index.html, css/style.css, js/script.js) and describe "
-            "the content, layout and any interactions (such as hover effects). "
-            "Do NOT write the actual code."
+            "Based on the Supervisor summary AND the Brand Strategist's creative "
+            "brief, write a detailed, step-by-step instruction manual for the "
+            "frontend developer. Design the layout around the supplied copy and "
+            "tone. Explicitly list every file to create (e.g. index.html, "
+            "css/style.css, js/script.js) and describe the content, layout, "
+            "visual hierarchy, responsive behavior and interactions. Do NOT "
+            "write the actual code."
         ),
         expected_output="A numbered build plan naming each file and its purpose.",
         agent=agents["architect"],
-        context=[task_brief],
+        context=[task_brief, task_brand],
     )
 
     task_code = Task(
@@ -507,12 +551,14 @@ def build_crew(user_input: str, project_name: str) -> Crew:
             "like 'index.html', 'css/style.css', 'js/script.js' — every file is "
             f"automatically stored inside this build's own folder "
             f"('{project_name}'), so do NOT prefix paths with the folder name. "
-            "Always include an 'index.html'. Use modern, responsive markup and "
-            "implement any requested interactions. Confirm every file you saved."
+            "Always include an 'index.html'. Use the Brand Strategist's actual "
+            "copy, CTAs and microcopy — no lorem ipsum and no generic placeholders. "
+            "Use modern, responsive markup and implement any requested interactions. "
+            "Confirm every file you saved."
         ),
         expected_output="A list of files created with a one-line description each.",
         agent=agents["coder"],
-        context=[task_plan],
+        context=[task_brand, task_plan],
     )
 
     task_review = Task(
@@ -520,13 +566,14 @@ def build_crew(user_input: str, project_name: str) -> Crew:
             "You are QA. Read the files the Coder produced (use read_file_tool, "
             "starting with index.html). Check for broken or missing references "
             "(CSS/JS/images), invalid markup, obvious accessibility gaps and "
-            "rough visual polish. Fix any SMALL issues directly with "
-            "edit_file_tool. Do not redesign — only improve. List what you "
-            "checked and any fixes you applied."
+            "rough visual polish. Also check whether the copy feels like a real "
+            "brand and matches the Brand Strategist's tone. Fix any SMALL issues "
+            "directly with edit_file_tool. Do not redesign — only improve. List "
+            "what you checked and any fixes you applied."
         ),
         expected_output="A short QA report listing checks performed and fixes applied.",
         agent=agents["reviewer"],
-        context=[task_plan, task_code],
+        context=[task_brand, task_plan, task_code],
     )
 
     task_commit = Task(
@@ -549,7 +596,7 @@ def build_crew(user_input: str, project_name: str) -> Crew:
         ),
         expected_output="A final status report listing created files.",
         agent=agents["supervisor"],
-        context=[task_brief, task_plan, task_code, task_review, task_commit],
+        context=[task_brief, task_brand, task_plan, task_code, task_review, task_commit],
     )
 
     def task_callback(task_output: Any) -> None:
@@ -567,7 +614,7 @@ def build_crew(user_input: str, project_name: str) -> Crew:
 
     return Crew(
         agents=list(agents.values()),
-        tasks=[task_brief, task_plan, task_code, task_review, task_commit, task_report],
+        tasks=[task_brief, task_brand, task_plan, task_code, task_review, task_commit, task_report],
         process=Process.sequential,
         verbose=True,
         task_callback=task_callback,
